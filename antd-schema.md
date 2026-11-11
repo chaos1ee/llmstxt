@@ -17,18 +17,68 @@
 
 ## 安装
 
-本文对应 `@backend-platform/antd-schema@1.0.1`，该版本将 React Toolkit 依赖升级为 `^2.0.0`。安装前先配置公司 GitLab Registry，配置见 [React Toolkit 安装说明](./react-toolkit.md#安装)。
+本文对应 `@backend-platform/antd-schema@2.0.0`，该版本使用 React Toolkit `^3.0.0` 的业务请求客户端。安装前先配置公司 GitLab Registry，配置见 [React Toolkit 安装说明](./react-toolkit.md#安装)。
 
 ```bash
-pnpm add @backend-platform/antd-schema@1.0.1
+pnpm add @backend-platform/antd-schema@2.0.0
 ```
 
 常见依赖组合：
 
-- `react` / `react-dom`
-- `antd`
-- `react-router`
-- `@backend-platform/react-toolkit` `^2.0.0`
+- `react` / `react-dom` `^19.2.0`
+- `antd` `^6.0.0`
+- `react-router` `^7.9.6`
+- `@tanstack/react-query` `^5.90.10`
+- `@backend-platform/react-toolkit` `^3.0.0`
+
+## 从 1.x 升级与请求接入
+
+根入口是唯一公开 JS / 类型入口。它会注册内置 renderers；不要导入包内源码或另设项目请求 Hook。
+
+应用需提供 `QueryClientProvider` 和 `ToolkitProvider`，并引入 Toolkit 样式。下面的页面示例假设应用入口已经完成配置：
+
+```tsx
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ToolkitProvider } from '@backend-platform/react-toolkit'
+import { App } from 'antd'
+import '@backend-platform/react-toolkit/style.css'
+
+const queryClient = new QueryClient()
+
+export function SchemaApp() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <App>
+        <ToolkitProvider>
+          <UsersPage />
+        </ToolkitProvider>
+      </App>
+    </QueryClientProvider>
+  )
+}
+```
+
+通过 `ToolkitProvider.requestClient.hooks` 定义项目的请求头、业务码校验、错误通知和路由跳转，完整示例见 [Toolkit 请求拦截器](./react-toolkit.md#项目统一拦截器)。旧的 `notifyError`、`redirect`、`getErrorMessage` 配置已移除。
+
+- Schema 的业务请求使用公开 `useToolkitClient`；嵌套 Provider 的 API 地址、App-ID 策略和项目拦截器会作用于相应子树。
+- `AuthButton` / 权限校验等 Toolkit 平台请求仍使用内部客户端，独立于项目拦截器。
+- 项目业务码和错误提示不再由平台默认协议决定。在 `afterResponse` 中校验响应或抛错，在 `onError` 中处理 HTTP、业务、网络、超时和解析错误；主动取消不会触发错误通知。
+- 用稳定的 hooks 函数注册拦截器；需要最新组件状态时使用 ref。每次渲染重新创建函数会改变客户端身份，可能重新请求、清空弹窗内容或取消下载。
+- `query-list` / `infinite-list` 通过 Toolkit 列表层发请求。`table` 和远程 `select` 使用带请求作用域的查询键，并把 Query 的 signal 交给客户端。
+- `service`、弹窗和下载在卸载、客户端变化或会话变化时取消请求，异步结果写回 store / 保存文件前再次检查信号。会话切换会清空 Schema 共享数据 Map。
+- Schema 参数映射、JMESPath 和响应数据提取仍由各 renderer 负责；拦截器不会自动改变这些数据格式。
+
+当前请求结果适配：
+
+| renderer | 期望响应 |
+| --- | --- |
+| `query-list` | `{ data: { rows, total } }` 或直接 `{ rows, total }` |
+| `table` | `response.data` 作为表格数据 |
+| `select` 的 `source` | `response.options` 作为候选项 |
+| `service` / 远程弹窗 | `response.data.data` 写入配置的 store 或作为弹窗数据源 |
+| 下载按钮 | 原始 Response，读取 `content-disposition` 和 blob 后保存；取消后不保存 |
+
+`params` 和 `body` 分别映射；只配置 body 而没有 params 时，body 仍参与模板替换。列表未提供映射时保留默认分页、筛选请求数据。表单初次写入共享 store 时先取 fields 的 value，再由 initialValues 覆盖；已有 store 数据不会被初始化覆盖。`service` 的 URL、方法、映射或客户端变化会重新执行，请谨慎配置有副作用的 POST 请求。
 
 ## 最小示例
 
@@ -89,7 +139,7 @@ export default function UsersPage() {
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `type` | `string` | 组件类型，对应注册表中的 renderer key。 |
-| `storeId` | `string` | 可选。写入内部 store 的 key，用于表单值、HTTP 结果等（Service 侧注释称部分能力未支持时以渲染实现为准）。 |
+| `storeId` | `string` | 可选。写入内部 store 的 key，用于表单值、Service 和远程弹窗结果等；会话切换时清空共享数据。 |
 | `storeIdRef` | `string` | 可选。引用其他节点的 `storeId`，从 store 读取关联数据。 |
 
 `params` / `body` 等嵌套结构里，**仅当某个字符串值整段**为 `` `${...}` `` 形式时，花括号内会按 **JMESPath** 在当次请求使用的数据对象上求值并替换（例如列表筛选上下文、关联 `storeId` 的 store；具体 `source` 由各 renderer 传入）。普通字符串不会被当作表达式解析。
@@ -278,7 +328,7 @@ Schema 描述：**值为数组类型**，请求模板中常用 `range[0]`、`ran
 | `code` | `string` | | 可选。权限编号。 |
 | `method` | `'GET' \| 'POST'` | `'GET'` | |
 | `onePage` | `boolean` | | 可选。 |
-| `headers` | `Record<string, any>` | | 可选。请求头。 |
+| `headers` | `Record<string, any>` | | Schema 允许此字段，但当前 QueryListRenderer 未将它传入 request 配置；统一请求头请通过项目 beforeRequest 设置。 |
 | `body` | `Record<string, any>` | | 可选。POST 体；支持模板占位。 |
 | `params` | `Record<string, any>` | | 可选。查询参数；支持模板占位。 |
 | `extra` | `any[]` | | 可选。表格额外配置。 |

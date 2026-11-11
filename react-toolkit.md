@@ -4,7 +4,7 @@
 
 ## 安装
 
-本文对应 `@backend-platform/react-toolkit@2.0.1`。发布包包含根入口及子路径对应的类型声明。角色详情和编辑器的权限分类始终展开，列表随外层容器滚动并按可见范围虚拟渲染。
+本文对应 `@backend-platform/react-toolkit@3.0.0`。公开 API 统一从根入口导入；仅样式、国际化工具及语言包保留独立入口。角色详情和编辑器的权限分类始终展开，列表随外层容器滚动并按可见范围虚拟渲染。
 
 本包发布在公司 GitLab Registry。安装前，在项目 `.npmrc` 中配置 scope 与 token 环境变量引用：
 
@@ -17,7 +17,7 @@
 由本机或 CI 环境提供具备包读取权限的 `GITLAB_TOKEN`，然后安装：
 
 ```bash
-pnpm add @backend-platform/react-toolkit@2.0.1
+pnpm add @backend-platform/react-toolkit@3.0.0
 ```
 
 对等依赖由业务项目提供：
@@ -34,12 +34,14 @@ pnpm add @backend-platform/react-toolkit@2.0.1
 import '@backend-platform/react-toolkit/style.css'
 ```
 
-## 从 1.4.x 升级
+## 从 2.x 升级到 3.0
 
-- 从 `useAuth` 读取 `data`、`isLoading` 和 `error`。使用过 `AccessDenied` 或 `PermissionError` 的页面需提供自己的结果界面。
-- `RequireAuth` 接收单个权限码。业务页面可用 `useAuth` 查询多个权限码，再按自身规则组合结果。
-- 在各菜单项设置 `permissionConfig`。权限缓存按权限码、认证配置和 `isGlobalMode` 区分，业务项目可在切换账号或游戏时主动清理权限查询。
-- 用户、角色和菜单管理页面使用 `permissionRoutes` 和 `menuRoutes` 路由片段。应用负责外层登录校验。
+- 组件、Hooks、页面、路由、服务、常量、类型和 store 的旧子路径入口已移除，改为包根入口具名导入。保留 `style.css`、`locale` 与 `locale/*`。
+- 移除 `notifyError`、`redirect`、`getErrorMessage` 及适配器/runtime 配置。通过 `ToolkitProvider.requestClient.hooks` 处理业务响应、通知和登录跳转。
+- `KyClient` 仅是类型，不能再 `new KyClient()`，也不再暴露 `.instance`。React 中用 `useToolkitClient(options?)`，React 外用 `createKyClient(options, scope?)`。
+- 项目请求使用业务客户端；Toolkit 的菜单、权限、SSO、CDK 和操作日志请求使用内部客户端，不执行项目拦截器。两类请求共用登录会话，但客户端实例和查询键分开。
+- `QueryList` 默认错误通知交给项目拦截器；需要列表自己的提示时显式配置 `errorConfig.formatError`，避免与全局通知重复。
+- 嵌套 Provider 现在支持局部配置。外部业务请求不再自动按平台业务码判断成功，也不自动通知或跳转；这部分必须在项目拦截器中定义。
 
 ## 快速开始
 
@@ -75,31 +77,28 @@ createRoot(document.getElementById('root')!).render(
 
 使用前提：
 
-- `ToolkitProvider` 必须放在 `QueryClientProvider` 里面
-- `ToolkitProvider` 不支持嵌套
-- `loginPath` 是必填项
+- 数据查询组件必须位于 `QueryClientProvider` 内；它可以包裹 `ToolkitProvider`，也可以位于其内部
+- `ToolkitProvider` 支持嵌套，配置由最近祖先继承并局部覆盖
+- `loginPath` 默认是 `/sign_in`；显式传空值会报错
 
 ## 导入约定
 
-常用场景优先从根入口导入；只有当你需要根入口没有暴露的能力时，再走子路径。
-
 ```tsx
-import { Layout, QueryList, ToolkitProvider, useFormModal } from '@backend-platform/react-toolkit'
-
-import { createToolkitStore } from '@backend-platform/react-toolkit/stores'
-import { PermissionRoutesWrapper } from '@backend-platform/react-toolkit/routes/permission'
+import {
+  Layout, QueryList, ToolkitProvider, useFormModal,
+  createToolkitStore, PermissionRoutesWrapper, useToolkitClient,
+} from '@backend-platform/react-toolkit'
+import type { KyClient, RequestHooks } from '@backend-platform/react-toolkit'
 import zhCN from '@backend-platform/react-toolkit/locale/zh_CN'
+import '@backend-platform/react-toolkit/style.css'
 ```
 
-推荐约定：
-
-- 根入口：页面最常用的组件、hooks、服务、常量
-- `components/*`、`hooks/*`：想按模块管理 import 时使用
-- `stores`、`routes/*`、`locale/*`：需要子路径专属导出时使用
+除 `style.css`、`locale` 和 `locale/*` 外，不使用其他包子路径。`useToolkitInternalClient` 属于 Toolkit 内部实现，不从包根入口导出。
 
 ## 模块导航
 
 - [核心上下文与状态](#核心上下文与状态)
+- [请求客户端、拦截器与会话](#请求客户端拦截器与会话)
 - [布局、权限与导航](#布局权限与导航)
 - [列表与筛选](#列表与筛选)
 - [弹层与可见性](#弹层与可见性)
@@ -124,7 +123,7 @@ import { ToolkitProvider } from '@backend-platform/react-toolkit'
 
 作用：
 
-- 向整个组件树注入 toolkit 全局 store
+- 为子树提供配置和客户端缓存；登录、游戏、导航和布局状态继续共享同一全局 store
 - 提供登录路径、首页路径、侧栏配置、游戏域配置、认证模式、文案包等上下文
 - 所有依赖 `useToolkitStore`、`useAuth`、`useMenuList`、`useGames`、`Layout` 的能力都需要它
 
@@ -134,9 +133,11 @@ import { ToolkitProvider } from '@backend-platform/react-toolkit'
 
 | 字段                    | 类型                   | 默认值                                           | 说明                                                                             |
 | ----------------------- | ---------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `requestClient` | `{ hooks?: RequestHooks } \| undefined` | `undefined` | 仅用于项目业务请求的拦截器 |
+| `requestAppIdMode` | `'auto' \| 'global' \| 'game'` | `'auto'` | App-ID 策略 |
 | `useGameApiV2`          | `boolean`              | `false`                                          | 是否使用 `/api/game/list` 游戏接口；会影响 `useGames` 和 `GameSelect` 的取值逻辑 |
 | `apiBaseUrl`            | `string \| undefined`  | `undefined`                                      | 请求 base URL，供内部 `ky` 客户端读取                                            |
-| `loginPath`             | `string`               | `'/sign_in'`                                     | 登录页路径，缺失时会抛错                                                         |
+| `loginPath`             | `string`               | `'/sign_in'`                                     | 登录页路径；默认 `/sign_in`，显式空值会抛错                                                         |
 | `homePath`              | `string`               | `'/'`                                            | 登录完成后默认首页                                                               |
 | `sidebarWidth`          | `number \| undefined`  | `250`                                            | 侧边栏宽度                                                                       |
 | `sidebarCollapsible`    | `boolean \| undefined` | `false`                                          | 侧边栏是否可折叠                                                                 |
@@ -148,7 +149,9 @@ import { ToolkitProvider } from '@backend-platform/react-toolkit'
 源码行为要点：
 
 - `ToolkitProvider` 内部使用的是全局单例 store，而不是每次挂载都新建独立实例
-- 外层已经存在 `ToolkitProvider` 时，内层会直接抛错
+- 嵌套时继承最近 Provider 的配置；`undefined` 继续继承，数组整体替换，`[]` 清除该阶段的拦截器。移除局部 props 时恢复父层或显式初始化基线。
+- 每个 Provider 持有自己的客户端缓存；展示配置如语言或侧栏宽度变化不影响请求实例身份。
+- 只有根 Provider 提交后同步 React 外的根配置；局部 Provider 不改写全局请求配置。
 - `authConfig.mode` 不在 `AuthMode` 枚举内时会直接抛错
 
 示例：
@@ -210,14 +213,14 @@ import { toolkitStore } from '@backend-platform/react-toolkit'
 作用：
 
 - 暴露底层 `zustand` store，适合在非 React 场景中直接读写
-- 根入口只导出这一项 store 能力
+- `toolkitStore.getState().context` 代表根配置；组件内 `useToolkitStore` 返回最近 Provider 的配置视图。`createToolkitStore` 和会话信号也从根入口导出。
 
 `ToolkitState` 结构：
 
 | 字段      | 说明                        |
 | --------- | --------------------------- |
 | `context` | 当前上下文配置              |
-| `token`   | token 与用户信息            |
+| `token`   | token、用户信息和内存 `sessionId`            |
 | `game`    | 当前游戏 `appId`            |
 | `layout`  | 侧栏折叠状态                |
 | `nav`     | 当前展开/选中的导航项       |
@@ -236,25 +239,25 @@ toolkitStore.getState().clear()
 导入：
 
 ```ts
-import { createToolkitStore } from '@backend-platform/react-toolkit/stores'
+import { createToolkitStore } from '@backend-platform/react-toolkit'
 ```
 
 签名：
 
 ```ts
-;(initProps?: Partial<ContextSlice>) => StoreApi<ToolkitState>
+;(initProps?: DeepPartial<ContextSlice>) => StoreApi<ToolkitState>
 ```
 
 作用：
 
 - 返回当前全局 `toolkitStore`
-- 如果传入 `initProps`，会把它合并到现有 `context`
+- 如果传入 `initProps`，会更新显式根配置基线和全局 `context`，供新挂载的根 Provider 继承；建议在挂载 React 前初始化。
 
 源码行为要点：
 
 - 虽然名字叫 `createToolkitStore`，但它不是创建多实例 store 的工厂
 - 它更新的是同一个全局单例 store
-- 如果你需要隔离的 provider/store 实例，当前公开 API 不支持
+- Provider 的配置和客户端缓存可以隔离；token、游戏、导航和布局状态仍共享，不能用它创建互不相干的登录会话。
 
 示例：
 
@@ -265,7 +268,7 @@ createToolkitStore({
 })
 ```
 
-### `stores` 子路径类型
+### 根入口的状态类型
 
 导入：
 
@@ -278,17 +281,147 @@ import type {
   TokenSlice,
   ToolkitState,
   UserInfo,
-} from '@backend-platform/react-toolkit/stores'
+} from '@backend-platform/react-toolkit'
 ```
 
 说明：
 
 - `UserInfo`：JWT 解码后的用户信息，当前包含 `authorityId`、`exp`
-- `TokenSlice`：`token`、`user`、`setToken`、`clearToken`。
+- `TokenSlice`：`sessionId`、`token`、`user`、`setToken`、`clearToken`；`sessionId` 仅在内存中维护。
 - `GameSlice`：`appId`、`setAppId`
 - `LayoutSlice`：`collapsed`、`toggleCollapsed`
 - `NavSlice`：`openKeys`、`selectedKeys`、`setOpenKeys`、`setSelectedKeys`
 - `ContextSlice`、`ToolkitState`：分别表示配置上下文和整棵 store 的完整类型
+
+## 请求客户端、拦截器与会话
+
+### 业务客户端与内部客户端
+
+```tsx
+import { useToolkitClient } from '@backend-platform/react-toolkit'
+
+function UserPage() {
+  const client = useToolkitClient()
+  return <button onClick={() => void client.get('/api/users')}>加载</button>
+}
+```
+
+- `useToolkitClient(options?: KyClientOptions)` 固定返回业务客户端，继承最近 Provider 的项目拦截器。内部页面的空状态、表单和其他业务插槽中调用它仍是业务请求。
+- 内部服务使用私有 `useToolkitInternalClient()`，不继承项目拦截器。内部列表只把自身请求标记为内部请求，业务子树恢复业务类型。
+- 相同 Provider、请求类型、API 地址、App-ID 策略、游戏、会话和请求配置复用客户端。两个类型的实例与查询键始终隔离。
+- `QueryList`、`InfiniteList` 和 antd-schema 的项目业务请求使用业务客户端。`useAuth`、`useMenuList`、`useGames` 及内置页面的平台请求使用内部客户端。
+
+### 项目统一拦截器
+
+```tsx
+import { HttpResponseError, ToolkitProvider } from '@backend-platform/react-toolkit'
+import type { RequestHooks } from '@backend-platform/react-toolkit'
+import { App } from 'antd'
+import type { PropsWithChildren } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+
+function ProjectProvider({ children }: PropsWithChildren) {
+  const { notification } = App.useApp()
+  const latest = useRef(notification)
+  useLayoutEffect(() => { latest.current = notification }, [notification])
+  const [hooks] = useState<RequestHooks>(() => ({
+    beforeRequest: [request => { request.headers.set('X-Project', 'admin') }],
+    afterResponse: [async (_request, _options, response) => {
+      if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return
+      const data = await response.clone().json() as { code?: number; message?: string }
+      // 示例项目约定 code=200 成功；请换成自己的业务协议。
+      if (data.code !== undefined && data.code !== 200) {
+        throw new HttpResponseError(data.message ?? '请求失败', response, data)
+      }
+    }],
+    onError: [error => {
+      latest.current.error({
+        message: '请求失败',
+        description: error instanceof Error ? error.message : String(error),
+      })
+    }],
+  }))
+  return <ToolkitProvider requestClient={{ hooks }}>{children}</ToolkitProvider>
+}
+```
+
+将 `ProjectProvider` 放在 AntD `App` 内，并为业务查询提供 `QueryClientProvider`。`useState` 固定拦截器身份，ref 在提交后更新通知、路由或组件状态；回调执行时读 `ref.current`，避免每次渲染创建新函数导致客户端变化、查询重发或进行中的弹窗/下载请求被取消。不要在稳定回调中直接捕获会变化的初始状态。
+
+| 阶段 | 参数与职责 |
+| --- | --- |
+| `beforeRequest` | Ky 原生 `(request, options, state)`；Toolkit 先注入 Token、App-ID 和会话信息，项目随后可修改请求 |
+| `afterResponse` | Ky 原生 `(request, options, response, state)`；拿到响应副本，可校验业务协议、抛错或返回新 `Response` |
+| `beforeRetry` | Ky 原生 `{ request, options, error, retryCount }`；默认重试关闭，显式配置 `retry` 后才触发 |
+| `beforeError` | Ky 原生 HTTP 错误处理，不能覆盖网络和 JSON 解析等所有异常 |
+| `onError` | `(error: unknown, context: RequestErrorContext)`；最终失败时执行一次，包含 HTTP、业务、网络、超时和解析异常，主动取消不执行 |
+
+`RequestErrorContext` 包含 `url`、`method`、可选的 `request` / `response` 和请求 `options`。响应拦截器抛出普通 `Error` 时也保留响应上下文；真正没有收到响应时 `response` 为 `undefined`。`onError` 返回 `undefined` 保留异常，返回其他值替换异常，请求最终仍保持失败；返回值不是失败恢复后的成功数据。
+
+客户端选项与单次请求选项的 hooks 追加执行：Provider → 当前 Hook → 单次请求。嵌套 Provider 的同阶段数组整体替换；`undefined` 继承，`[]` 清空。原生 `beforeRequest` 返回 `Request` 或 `Response` 会跳过剩余请求拦截器，`Response` 可以作为本地结果，语义与 Ky 一致。
+
+普通重试读取最新 Token。`beforeRetry` 显式修改或删除 Authorization（包括返回新 `Request`）时，默认注入不会覆盖它。会话切换仍会使旧客户端和重试失效。
+
+业务客户端不内置业务码成功判定、通知、凭证清理或登录跳转。项目需要在 `afterResponse` / `onError` 定义这些行为。处理 401/412 前，应比较 `context.request` 的 Authorization 与当前 token，避免旧 token 的迟到响应清理同账号刷新后的新凭证；异步读取错误体后、执行副作用前检查 `context.options.signal?.throwIfAborted()`。完整接入可参考源码仓库的 `react-web/src/Root.tsx` 和 `react-web/src/libs/request.ts`。
+
+内部客户端独立校验 JSON 中出现的 `code`、`status`、`errno`（数值 `0`、`1`、`200` 视为成功），并处理平台通知、403，以及当前凭证的 401/412 清理和登录跳转。项目拦截器不能替换这些规则；内部请求使用发起时的登录路径快照。
+
+### 方法、响应类型与 React 外调用
+
+`KyClient` 仅是类型。客户端公开 `queryKey`、`get`、`post`、`put`、`delete`、`patch`、`request`，所有方法走同一请求入口；不公开可绕过会话检查的原生实例。
+
+```ts
+client.get<Result>('/api/users', { searchParams: { page: 1 } })
+client.post<Result>('/api/users', { name: 'Alice' })
+client.put<Result>('/api/users/1', { name: 'Bob' })
+client.patch<Result>('/api/users/1', { active: true })
+client.delete<Result>('/api/users/1')
+client.request<Result>({ url: '/api/users', method: 'POST', json: { name: 'Alice' } })
+```
+
+- `get/delete(url, options?)`；`post/put/patch(url, data?, options?)`；`request({ url, method?, ...options })`。
+- 普通对象请求体按 JSON 发送；字符串、FormData、URLSearchParams、Blob、ArrayBuffer 等按原始 body 发送。
+- `RequestOptions` 在 Ky 选项基础上增加 `responseType`、`isGlobalMode` 和上述 hooks；默认 timeout 30 秒，默认 retry 为 0。
+- 默认 `responseType: 'json'`；204/205 和空响应返回 `undefined`，非法 JSON 继续抛解析错误。支持 `text`、`arrayBuffer`、`formData`。
+- 为保留下载响应头，`responseType: 'blob'` 实际返回原始 `Response`，随后自行 `await response.blob()`。
+
+```ts
+import { createKyClient } from '@backend-platform/react-toolkit'
+import type { ContextSlice } from '@backend-platform/react-toolkit'
+
+function clientOutsideReact(context: ContextSlice, appId?: string) {
+  return createKyClient({ hooks: { onError: [error => console.error(error)] } }, { context, appId })
+}
+```
+
+传 `scope` 会固定配置、游戏和当前会话，旧会话客户端不能用于新账号。省略 `scope` 的工厂客户端及全局 `kyClient` 读取当前根配置，不能推断组件祖先，也不会自动继承 Provider 的项目 hooks；通常应把组件取得的客户端传给非 React 代码。
+
+### App-ID 策略和查询键
+
+| `requestAppIdMode` | 行为 |
+| --- | --- |
+| `auto` | 显式 App-ID 请求头优先，然后 `isGlobalMode`，最后按是否有当前游戏选择游戏或 `global` |
+| `global` | 始终 `App-ID: global`；游戏头或 `isGlobalMode:false` 冲突时抛 `AppIdPolicyError` |
+| `game` | 必须先选择游戏；全局头、`isGlobalMode:true` 或其他游戏头冲突时抛错 |
+
+严格策略冲突在 fetch 前失败。Header 与全局选项可以在客户端或单次请求设置，查询键按最终请求策略生成。
+
+```tsx
+const client = useToolkitClient()
+const query = useQuery({
+  queryKey: client.queryKey(['users'], { isGlobalMode: true }),
+  queryFn: ({ signal }) => client.get('/api/users', { isGlobalMode: true, signal }),
+})
+```
+
+`queryKey` 追加请求类型、会话、API 地址、最终 App-ID、认证配置和游戏 API 版本；不包含语言、侧栏等展示配置。项目自己的 TanStack 查询也应使用此方法，并向请求转发查询 `signal`。
+
+### 会话保护
+
+- 退出或换账号会递增 `token.sessionId`，取消上一会话的信号；两个客户端共享该保护。相同账号且 token 中 `authorityId` 相同的刷新保留会话编号，请求发送时读取最新 token。
+- 请求和异步拦截器前后检查会话。即使自定义 fetch 忽略取消信号，迟到的成功响应或失败也不会继续交付给旧会话消费者，也不会继续执行后续拦截器。
+- `getToolkitSessionSignal()` 从根入口取得当前会话信号。异步响应后的额外工作、写入项目 store、保存文件或其他副作用也应检查信号；SDK 无法撤销项目回调内部已经执行的副作用。
+- Provider 和消费 Hook 会为关联 QueryClient 注册会话清理：移除旧会话的 Toolkit 查询和带作用域 mutation 记录，不清理无关查询键。
+- Query 缓存清理不等于卸载组件或清空项目本地 state。需要换账号后重置保活页面和弹窗时，可按 `sessionId` 为页面树设置 React `key`。
 
 ## 布局、权限与导航
 
@@ -503,7 +636,7 @@ import { useAuth } from '@backend-platform/react-toolkit'
 签名：
 
 ```ts
-useAuth(code?: string | string[], config?: RequestOptions)
+declare function useAuth(code?: string | string[], config?: RequestOptions): UseQueryResult<boolean | Record<string, boolean>>
 ```
 
 作用：
@@ -526,7 +659,7 @@ useAuth(code?: string | string[], config?: RequestOptions)
 
 - 未配置 `code` 或传空数组时直接允许且不发请求；空字符串仍作为权限码检查。
 - 响应中的 `has_all` 为真时允许全部权限，否则读取对应权限码，缺失时返回 `false`。
-- 查询键包含权限码、认证配置和 `isGlobalMode`。权限数据遵循 React Query 的缓存行为，请求失败时调用方可通过 `error` 读取错误，通过 `refetch` 手动重试。
+- 权限请求使用内部客户端。查询键包含权限码、认证配置和 `isGlobalMode`，并追加 API、App-ID、类型和会话作用域；退出或换账号时清理旧缓存。请求失败可通过 `error` 读取，通过 `refetch` 手动重试。
 
 示例：
 
@@ -722,6 +855,8 @@ import { QueryList, QueryListAction } from '@backend-platform/react-toolkit'
 - `request` 为字符串时，等价于只给了一个 `url`
 - 默认数据格式假设为 `{ code, data: { list, total }, msg }`
 - `errorConfig.getErrorFromSuccess` 可把“HTTP 成功但业务失败”转换成错误态
+- 默认不重复弹出请求错误通知，由项目拦截器负责。显式 `errorConfig.formatError` 返回非空文案时才显示列表自己的提示；返回 `null` 或空字符串不显示。
+- 项目列表请求使用业务客户端；内置页面中的列表请求使用内部客户端，列表业务插槽不受内部请求标记影响。
 - `identifier` 不传时会自动生成
 
 示例：
@@ -1390,7 +1525,7 @@ import { useTranslation } from '@backend-platform/react-toolkit/locale'
 其中：
 
 ```ts
-t(key, data?)
+t('global.back')
 ```
 
 用法：
@@ -1577,7 +1712,7 @@ const routes = createRoutesFromElements(
 )
 ```
 
-应用应在已配置 `ToolkitProvider` 和登录校验的路由下挂载这些片段。`Layout` 为延迟加载的页面提供 `Suspense`。CDK 页面也可从 `routes/cdk` 单独导入 `CdkList` 和 `CdkExchangeList`。
+应用应在已配置 `ToolkitProvider` 和登录校验的路由下挂载这些片段。`Layout` 为延迟加载的页面提供 `Suspense`。CDK 页面可从包根入口具名导入 `CdkList` 和 `CdkExchangeList`。
 
 ### 内置角色权限编辑器
 
@@ -1611,31 +1746,18 @@ const permissionsWithGame = {
 导入：
 
 ```tsx
-import { PermissionRoutesWrapper } from '@backend-platform/react-toolkit/routes/permission'
+import { PermissionRoutesWrapper } from '@backend-platform/react-toolkit'
 ```
 
 说明：
 
-- 根入口不导出它
-- 它内部只是包了一层默认配置的 `ToolkitProvider` 和 `Outlet`
+- 从包根入口导出。内部包裹 `ToolkitProvider` 和 `Outlet`，嵌套时继承上层配置。
 
 源码行为要点：
 
 - 如果你需要自定义 `loginPath`、`locale`、`authConfig`，更建议自己写一层 wrapper，再把 `permissionRoutes` 塞进去
 
-### `components/requirePermission`
-
-导入：
-
-```tsx
-import { RequireAuth } from '@backend-platform/react-toolkit/components/requirePermission'
-```
-
-说明：
-
-- 导出的仍然是 `RequireAuth` 和 `RequireAuthProps`
-- 这个入口接收单个权限码和可选的 Ky `Options`，403 页面只显示提示。
-- 根入口与 `components/requireAuth` 默认显示返回按钮，可通过 `redirectPath` 指定目标。
+旧 `components/requirePermission` / `components/requireAuth` 包子路径已移除；统一从根入口使用 `RequireAuth`，通过 `redirectPath` 指定 403 页返回目标。
 
 ## 类型与工具
 
@@ -1681,39 +1803,23 @@ mixedStorage.setItem('debug-key', JSON.stringify({ value: 1 }))
 
 ## 子路径与导出映射
 
-下面这张表按照 `package.json#exports` 汇总了公开入口。
+以发布包 `package.json#exports` 为准：
 
-| 子路径                                      | 主要内容                                                          |
-| ------------------------------------------- | ----------------------------------------------------------------- |
-| `@backend-platform/react-toolkit`                     | 常用组件、hooks、服务、常量、类型、`toolkitStore`、页面、路由片段 |
-| `@backend-platform/react-toolkit/style.css`           | 全局样式                                                          |
-| `@backend-platform/react-toolkit/constants`           | 常量与认证相关类型                                                |
-| `@backend-platform/react-toolkit/services`            | `useAuth`、`useMenuList`、`useGames`                                |
-| `@backend-platform/react-toolkit/types`               | 公共类型                                                          |
-| `@backend-platform/react-toolkit/utils`               | `createVisibilityStoreConfig`、`generateId`、`mixedStorage`       |
-| `@backend-platform/react-toolkit/stores`              | `toolkitStore`、`createToolkitStore` 及各 slice 类型              |
-| `@backend-platform/react-toolkit/locale`              | `Locale`、`useTranslation`                                        |
-| `@backend-platform/react-toolkit/locale/*`            | 各语言包 default export                                           |
-| `@backend-platform/react-toolkit/components/*`        | 对应组件模块子路径                                                |
-| `@backend-platform/react-toolkit/hooks/drawer`        | drawer 相关 hooks                                                 |
-| `@backend-platform/react-toolkit/hooks/modal`         | modal 相关 hooks                                                  |
-| `@backend-platform/react-toolkit/hooks/useAuthConfig` | 认证模式辅助 hooks                                                |
-| `@backend-platform/react-toolkit/pages/*`             | 内置页面                                                          |
-| `@backend-platform/react-toolkit/routes/*`            | 内置路由片段                                                      |
+| 入口 | 内容 |
+| --- | --- |
+| `@backend-platform/react-toolkit` | 全部公开组件、Hooks、列表、请求客户端、服务、常量、类型、store、页面和路由 |
+| `@backend-platform/react-toolkit/style.css` | 全局样式 |
+| `@backend-platform/react-toolkit/locale` | `Locale`、国际化工具 |
+| `@backend-platform/react-toolkit/locale/*` | 语言包及国际化模块；语言包如 `zh_CN` 为 default export |
 
-当前根入口公开导出如下：
+根入口的重要导出：
 
-- 组件：`AuthButton`、`DynamicTags`、`ExpandableParagraph`、`FilterFormWrapper`、`Highlight`、`KeepAlive`、`KeepAliveOutlet`、`KeepAliveProvider`、`Layout`、`Logo`、`RequireAuth`、`RequireGame`、`SelectAll`、`ToolkitProvider`、`UserDropdown`
-- hooks：`useKeepAliveContext`、`useKeepAlive`、`useToolkitStore`、`useDrawer`、`useFormDrawer`、`useDrawerStore`、`useModal`、`useFormModal`、`useModalStore`、`useAuthConfig`、`useAuthMode`、`useIsDirectRole`、`useIsGameScoped`、`useIsGroupBased`、`useIsRoleWithGame`
-- 列表：`QueryList`、`QueryListAction`、`useQueryListStore`、`InfiniteList`、`useInfiniteListStore`
-- 服务：`useAuth`、`useMenuList`、`useGames`
-- 常量 / 类型 / 工具：`SSO_URL`、`APP_ID_HEADER`、`FRONTEND_ROUTE_PREFIX`、`CheckEndpoint`、`AuthMode`、`AuthConfig`、`WILDCARD`、`Permission`、`MenuListItem`、`RecursivePartial`、`JsonResponse`、`createVisibilityStoreConfig`、`VisibilityState`、`generateId`、`mixedStorage`
-- store / 页面 / 路由：`toolkitStore`、`SignIn`、`NotFound`、`OperationLogList`、`cdkRoutes`、`menuRoutes`、`permissionRoutes`
+- 组件：`AuthButton`、`DynamicTags`、`ExpandableParagraph`、`FilterFormWrapper`、`Highlight`、`KeepAlive`、`KeepAliveOutlet`、`KeepAliveProvider`、`Layout`、`Logo`、`RequireAuth`、`RequireGame`、`SelectAll`、`ToolkitProvider`、`UserDropdown`。
+- Hooks：`useToolkitClient`、`useToolkitContext`、`useToolkitStore`、`useKeepAliveContext`、`useKeepAlive`、`useDrawer`、`useFormDrawer`、`useDrawerStore`、`useModal`、`useFormModal`、`useModalStore`、`useAuthConfig`、`useAuthMode`、`useIsDirectRole`、`useIsGameScoped`、`useIsGroupBased`、`useIsRoleWithGame`。
+- 请求：`createKyClient`、`kyClient`、`HttpResponseError`、`AppIdPolicyError`、`resolveRequestAppId`；类型 `KyClient`、`KyClientOptions`、`RequestHooks`、`RequestErrorHook`、`RequestErrorContext`、`RequestOptions`、`ResponseType`、`ToolkitRequestScope`。
+- 列表与服务：`QueryList`、`QueryListAction`、`useQueryListStore`、`InfiniteList`、`useInfiniteListStore`、`useAuth`、`useMenuList`、`useGames`。
+- 状态：`toolkitStore`、`createToolkitStore`、`getToolkitSessionSignal`、`getToolkitRootContext`；状态、上下文及 App-ID 策略相关类型。
+- 页面与路由：`SignIn`、`NotFound`、`OperationLogList`、`CdkList`、`CdkExchangeList`、`cdkRoutes`、`menuRoutes`、`permissionRoutes`、`PermissionRoutesWrapper`。
+- 常量和工具：`SSO_URL`、`APP_ID_HEADER`、`FRONTEND_ROUTE_PREFIX`、`CheckEndpoint`、`AuthMode`、`WILDCARD`、`createVisibilityStoreConfig`、`generateId`、`mixedStorage` 等。
 
-未公开导出的包内实现：
-
-- `src/libs/ky.ts`
-- `src/queryKeys.ts`
-- 路由模块内部 services、pages、hooks、types 等
-
-这些文件可以作为理解实现的参考，但不属于 package public API。
+`useToolkitInternalClient`、列表内部请求标记、缓存实现及路由内部服务不是独立公开入口。不要导入包内 `src`、`lib` 或已移除的模块子路径。主包为压缩的单文件 ESM 构建并附带类型声明；语言包独立构建。

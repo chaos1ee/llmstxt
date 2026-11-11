@@ -12,7 +12,7 @@
 
 | 场景 | 推荐方式 |
 | --- | --- |
-| Cursor | 用 `@antd-schema.md`、`@react-toolkit.md` 引用整篇 |
+| Cursor | 用 `@antd-schema.md`、`@react-toolkit.md`、`@handsontable.md` 引用整篇 |
 | Claude / Codex CLI | 通过附件或 `--file` 传入对应 `*.md` |
 | 在线对话 | 把站点链接 <https://chaos1ee.github.io/llmstxt-docs/> 发给模型，让其按页面打开链接 |
 | 文档站 / 爬虫 | 拼接为 `llms-full.txt` 后部署 |
@@ -30,8 +30,9 @@ npx serve .
 
 | 文件 | 包 | 摘要 |
 | --- | --- | --- |
-| [`antd-schema.md`](./antd-schema.md) | `@flow97/antd-schema` | Schema 驱动后台页：`SchemaRenderer`、内置 renderer、Zod 字段参考、JMESPath 模板。 |
-| [`react-toolkit.md`](./react-toolkit.md) | `@flow97/react-toolkit` | React 19 + AntD 6 中后台工具包：`ToolkitProvider`、布局权限、列表、弹层、保活、exports 映射。 |
+| [`antd-schema.md`](./antd-schema.md) | `@backend-platform/antd-schema` | Schema 驱动后台页：`SchemaRenderer`、内置 renderer、Zod 字段参考、JMESPath 模板。 |
+| [`react-toolkit.md`](./react-toolkit.md) | `@backend-platform/react-toolkit` | React 19 + AntD 6 中后台工具包：`ToolkitProvider`、布局权限、列表、弹层、保活、exports 映射。 |
+| [`handsontable.md`](./handsontable.md) | `@backend-platform/handsontable` | React 表格封装：搜索、复制、自动行高、差异对比与 Handsontable API。 |
 
 每个 `*.md` 都是**一个 npm 包的全量文档**，固定包含：
 
@@ -47,8 +48,9 @@ npx serve .
 .
 ├── README.md
 ├── index.html          # GitHub Pages 索引页
-├── antd-schema.md      # @flow97/antd-schema 的完整说明
-└── react-toolkit.md    # @flow97/react-toolkit 的完整说明
+├── antd-schema.md      # @backend-platform/antd-schema 的完整说明
+├── react-toolkit.md    # @backend-platform/react-toolkit 的完整说明
+└── handsontable.md     # @backend-platform/handsontable 的完整说明
 ```
 
 ## 添加新包文档
